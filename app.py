@@ -55,7 +55,7 @@ def compute_pattern_only_db(
     angles_deg = np.linspace(-90.0, 90.0, 721)
     theta = np.deg2rad(angles_deg)
     theta0 = np.deg2rad(float(steer_deg))
-    wavelength = C0 / (float(freq_ghz) * 1e9)
+    wavelength = C0 / (max(float(freq_ghz), 1e-6) * 1e9)
     k = 2.0 * np.pi / wavelength
     weights = np.exp(1j * k * positions_m * np.sin(theta0))
     steering = np.exp(-1j * k * np.outer(np.sin(theta), positions_m))
@@ -70,8 +70,8 @@ def format_hpbw(val: float) -> str:
 
 st.title("Dual-Band Distributed Drone-Swarm Radar Explorer (LTH PA2026/3532)")
 st.caption(
-    "Includes coherent dual-band Array Factor, Monte Carlo jitter sweep, SciPy position optimization, "
-    "and a simplified distributed radar + Doppler proxy (no full MoM/FEM EM solver or anechoic measurements)."
+    "Analytical Array Factor pre-screening, Monte Carlo jitter sweep, SciPy position optimization, "
+    "and a simplified distributed radar + Doppler proxy (no full MoM/FEM solver or chamber measurements)."
 )
 
 with st.sidebar:
@@ -106,7 +106,7 @@ with st.sidebar:
 
     seed = st.number_input("Random Seed", min_value=1, max_value=9999, value=42, step=1)
 
-x_nom, x_act, low, high, fused_db, fusion_score = simulate_dual_band_swarm(
+x_nom, x_act, low, high, _, _ = simulate_dual_band_swarm(
     n_drones=n_drones,
     base_spacing_m=base_spacing_m,
     jitter_std_m=jitter_std_m,
@@ -117,6 +117,9 @@ x_nom, x_act, low, high, fused_db, fusion_score = simulate_dual_band_swarm(
     high_snr_db=high_snr_db,
     seed=int(seed),
 )
+
+d_over_lam_low = base_spacing_m / max(low["wavelength_m"], 1e-9)
+d_over_lam_high = base_spacing_m / max(high["wavelength_m"], 1e-9)
 
 mc_df = cached_monte_carlo(
     n_drones=n_drones,
@@ -138,8 +141,16 @@ mid_row = mc_df.iloc[len(mc_df) // 2]
 end_row = mc_df.iloc[-1]
 
 c1, c2, c3, c4 = st.columns(4)
-c1.metric("Low-Band HPBW (deg)", format_hpbw(low["hpbw_deg"]), delta=f"PSL {low['psl_db']:.1f} dB")
-c2.metric("High-Band HPBW (deg)", format_hpbw(high["hpbw_deg"]), delta=f"PSL {high['psl_db']:.1f} dB")
+c1.metric(
+    "Low-Band HPBW (deg)",
+    format_hpbw(low["hpbw_deg"]),
+    delta=f"PSL {low['psl_db']:.1f} dB | d/lam {d_over_lam_low:.2f}",
+)
+c2.metric(
+    "High-Band HPBW (deg)",
+    format_hpbw(high["hpbw_deg"]),
+    delta=f"PSL {high['psl_db']:.1f} dB | d/lam {d_over_lam_high:.2f}",
+)
 c3.metric(
     "Mid-Jitter Dual Proxy",
     f"{mid_row['dual_proxy_pct']:.0f}%",
@@ -151,33 +162,38 @@ c4.metric(
     delta=f"L {end_row['low_success_pct']:.0f}% / H {end_row['high_success_pct']:.0f}%",
 )
 
+if d_over_lam_high > 0.5:
+    st.warning(
+        f"High-band spacing ratio d/lambda = {d_over_lam_high:.2f} (> 0.5): grating lobes and strong "
+        "jitter-induced sidelobes are expected. Use the SciPy optimizer below or reduce spacing."
+    )
+
 fig, (ax1, ax2, ax3) = plt.subplots(
     3,
     1,
-    figsize=(10.5, 9.4),
+    figsize=(10.5, 9.6),
     constrained_layout=True,
     gridspec_kw={"height_ratios": [1.5, 1.5, 1.9]},
 )
 
-ax1.plot(low["angles_deg"], low["af_nom_db"], color="#94a3b8", ls="--", lw=1.0, label="Low ULA")
+ax1.plot(low["angles_deg"], low["af_nom_db"], color="#94a3b8", ls="--", lw=1.0, label="Low ULA (Nominal)")
 ax1.plot(low["angles_deg"], low["af_act_db"], color="#0f766e", lw=1.8, label=f"Low Swarm ({low_freq_ghz:.1f} GHz)")
 ax1.axvline(steer_deg, color="#dc2626", ls=":", lw=1.1)
 ax1.set_ylim(-45, 2)
 ax1.set_xlim(-90, 90)
 ax1.set_ylabel("AF (dB)")
-ax1.set_title("Snapshot Low-Band Pattern")
+ax1.set_title(f"Snapshot Low-Band Pattern (d/lambda = {d_over_lam_low:.2f})")
 ax1.grid(True, alpha=0.25)
 ax1.legend(frameon=False, loc="lower right")
 
-ax2.plot(high["angles_deg"], high["af_nom_db"], color="#94a3b8", ls="--", lw=1.0, label="High ULA")
-ax2.plot(high["angles_deg"], high["af_act_db"], color="#1d4ed8", lw=1.7, label=f"High Swarm ({high_freq_ghz:.1f} GHz)")
-ax2.plot(high["angles_deg"], fused_db, color="#d97706", lw=1.3, alpha=0.85, label="Fused Overlay")
+ax2.plot(high["angles_deg"], high["af_nom_db"], color="#94a3b8", ls="--", lw=1.0, label="High ULA (Nominal)")
+ax2.plot(high["angles_deg"], high["af_act_db"], color="#1d4ed8", lw=1.8, label=f"High Swarm ({high_freq_ghz:.1f} GHz)")
 ax2.axvline(steer_deg, color="#dc2626", ls=":", lw=1.1)
 ax2.set_ylim(-45, 2)
 ax2.set_xlim(-90, 90)
 ax2.set_xlabel("Angle (deg)")
 ax2.set_ylabel("AF (dB)")
-ax2.set_title("Snapshot High-Band Pattern & Dual-Band Overlay")
+ax2.set_title(f"Snapshot High-Band Pattern (d/lambda = {d_over_lam_high:.2f})")
 ax2.grid(True, alpha=0.25)
 ax2.legend(frameon=False, loc="lower right")
 
@@ -190,7 +206,7 @@ ax3.plot(
     color="#d97706",
     ls="--",
     lw=2.0,
-    label="Dual-Band Proxy (%)",
+    label="Dual-Band Heuristic Proxy (%)",
 )
 ax3.set_ylim(-3, 105)
 ax3.set_xlabel("Position Jitter STD (m)")
@@ -206,7 +222,7 @@ st.pyplot(fig)
 out_dir = Path("outputs")
 out_dir.mkdir(parents=True, exist_ok=True)
 png_path = out_dir / "dual_band_mc_diagnostics.png"
-fig.savefig(png_path, dpi=150)
+fig.savefig(png_path, dpi=180)
 plt.close(fig)
 
 st.download_button(
