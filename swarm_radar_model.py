@@ -266,9 +266,9 @@ def simulate_distributed_radar_doppler(
     rx_phases = np.exp(-1j * 4.0 * np.pi * rx_ranges / wavelength + 1j * phase_err)
     beam_coh = float(np.abs(np.mean(rx_phases)))
     spectrum = np.exp(-0.5 * ((freq_axis - doppler_hz) / max(abs(doppler_hz) * 0.08 + 5.0, 1.0)) ** 2)
-    spectrum = beam_coh * spectrum + rng.normal(0.0, 0.03, size=freq_axis.size)
+  noise_floor = np.abs(rng.normal(0.0, 0.02, size=freq_axis.size)) + 1e-3
+    spectrum = beam_coh * spectrum + noise_floor
     spectrum_db = 20.0 * np.log10(np.maximum(spectrum / max(float(np.max(spectrum)), 1e-12), 1e-4))
-
     return {
         "wavelength_m": float(wavelength),
         "doppler_hz": float(doppler_hz),
