@@ -264,9 +264,10 @@ def simulate_distributed_radar_doppler(
     vel_axis = np.linspace(-60.0, 60.0, 241)
     freq_axis = 2.0 * vel_axis / wavelength
     rx_phases = np.exp(-1j * 4.0 * np.pi * rx_ranges / wavelength + 1j * phase_err)
-    beam_coh = float(np.abs(np.mean(rx_phases)))
     spectrum = np.exp(-0.5 * ((freq_axis - doppler_hz) / max(abs(doppler_hz) * 0.08 + 5.0, 1.0)) ** 2)
-  noise_floor = np.abs(rng.normal(0.0, 0.02, size=freq_axis.size)) + 1e-3
+    noise_floor = np.abs(rng.normal(0.0, 0.02, size=freq_axis.size)) + 1e-3
+    spectrum = beam_coh * spectrum + noise_floor
+    spectrum_db = 20.0 * np.log10(np.maximum(spectrum / max(float(np.max(spectrum)), 1e-12), 1e-4))
     spectrum = beam_coh * spectrum + noise_floor
     spectrum_db = 20.0 * np.log10(np.maximum(spectrum / max(float(np.max(spectrum)), 1e-12), 1e-4))
     return {
